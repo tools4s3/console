@@ -229,8 +229,25 @@ clean:
 docker:
 	@docker buildx build --output=type=docker --platform linux/amd64 -t $(TAG) --build-arg build_version=$(BUILD_VERSION) --build-arg build_time='$(BUILD_TIME)' --build-arg NODE_VERSION='$(NODE_VERSION)' .
 
-release: swagger-gen
+# Fork release: rebuild the web-app assets embedded in the binary, check the Go
+# code still compiles, and stage only web-app/build. Swagger code is not
+# regenerated; run `make swagger-gen` yourself after changing swagger.yml.
+.PHONY: release
+release: assets
 	@echo "Generating Release: $(RELEASE)"
-	@make assets
+	@echo "Checking the Go code compiles"
+	@GO111MODULE=on CGO_ENABLED=0 go build -trimpath --tags=kqueue ./...
+	@git add -A web-app/build/
+	@echo "Staged web-app/build only. Review with 'git diff --cached --stat', then commit."
+
+# Deprecated: upstream MinIO release flow. It regenerates all swagger code with
+# whichever go-swagger is installed (newer versions emit code this go.mod cannot
+# build) and stages every tracked change in the repo.
+.PHONY: release-upstream
+release-upstream:
+	@echo "WARNING: 'release-upstream' is the deprecated MinIO release flow; use 'make release'." >&2
+	@$(MAKE) swagger-gen
+	@echo "Generating Release: $(RELEASE)"
+	@$(MAKE) assets
 	@git add -u .
 	@git add web-app/build/
