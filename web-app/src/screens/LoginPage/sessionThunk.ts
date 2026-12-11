@@ -65,30 +65,60 @@ export const fetchSession = createAsyncThunk(
           if (bucket === "") {
             return;
           }
-          // the rest of the path is the prefix being browsed; anonymous policies may only
-          // allow listing under it (s3:prefix condition), so probe that prefix instead of
-          // the bucket root
-          const prefix =
+          // anonymous policies may only allow listing a given prefix (s3:prefix condition),
+          // so probe the same folder the object browser will list instead of the bucket root.
+          // Mirrors BrowserHandler: a path without a trailing "/" is an object, so its
+          // parent folder is listed.
+          const internalPaths =
             pathnameParts.length > 3
               ? safeDecodeURIComponent(pathnameParts.slice(3).join("/"))
               : "";
-          // before marking the session as done, let's check if the bucket is publicly accessible (anonymous)
-          api.buckets
-            .listObjects(
+          let prefix = internalPaths;
+          if (!internalPaths.endsWith("/") && internalPaths !== "") {
+            prefix = `${internalPaths.split("/").slice(0, -1).join("/")}/`;
+          }
+          if (prefix === "/") {
+            prefix = "";
+          }
+          const anonymousList = (listPrefix: string) =>
+            api.buckets.listObjects(
               bucket,
-              prefix !== "" ? { prefix, limit: 1 } : { limit: 1 },
+              listPrefix !== ""
+                ? { prefix: listPrefix, limit: 1 }
+                : { limit: 1 },
               { headers: { "X-Anonymous": "1" } },
-            )
+            );
+          // before marking the session as done, let's check if the bucket is publicly accessible (anonymous)
+          anonymousList(prefix)
             .then(() => {
               dispatch(setAnonymousMode());
+              return true;
             })
-            .catch((res) => {
+            .catch(async (res) => {
+              // The policy may allow listing the path itself as a folder but not its
+              // parent (e.g. "anon/prefix/" but not "anon/"). If it holds objects, reload
+              // with a trailing "/" so the object browser lists it as a folder.
+              if (internalPaths !== "" && !internalPaths.endsWith("/")) {
+                const isFolder = await anonymousList(`${internalPaths}/`).then(
+                  (folderRes) => (folderRes.data.total || 0) > 0,
+                  () => false,
+                );
+                if (isFolder) {
+                  const { pathname, search, hash } = window.location;
+                  window.location.replace(`${pathname}/${search}${hash}`);
+                  // keep the session loading until the page reloads
+                  return false;
+                }
+              }
               dispatch(setErrorSnackMessage(errorToHandler(res.error)));
+              return true;
             })
-            .finally(() => {
+            .then((done) => {
               // TODO: we probably need a thunk for this api since setting the state here is hacky,
               // we can use a state to let the ProtectedRoutes know when to render the elements
-              dispatch(setSessionLoadingState(SessionCallStates.Done));
+              if (done) {
+                dispatch(setSessionLoadingState(SessionCallStates.Done));
+              }
             });
         } else {
           dispatch(setSessionLoadingState(SessionCallStates.Done));
