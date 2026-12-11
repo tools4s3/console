@@ -31,6 +31,7 @@ import {
   userLogged,
 } from "../../../src/systemSlice";
 import { getOverrideColorVariants } from "../../utils/stylesUtils";
+import { safeDecodeURIComponent } from "../../common/utils";
 import { AppState } from "../../store";
 
 export const fetchSession = createAsyncThunk(
@@ -64,11 +65,18 @@ export const fetchSession = createAsyncThunk(
           if (bucket === "") {
             return;
           }
+          // the rest of the path is the prefix being browsed; anonymous policies may only
+          // allow listing under it (s3:prefix condition), so probe that prefix instead of
+          // the bucket root
+          const prefix =
+            pathnameParts.length > 3
+              ? safeDecodeURIComponent(pathnameParts.slice(3).join("/"))
+              : "";
           // before marking the session as done, let's check if the bucket is publicly accessible (anonymous)
           api.buckets
             .listObjects(
               bucket,
-              { limit: 1 },
+              prefix !== "" ? { prefix, limit: 1 } : { limit: 1 },
               { headers: { "X-Anonymous": "1" } },
             )
             .then(() => {
